@@ -1,9 +1,11 @@
 import { AppError } from '../../lib/errors';
 import type { Boarding, Trip } from '../routes/route.types';
 import type { Subscription } from '../subscriptions/subscription.repository';
-import type { SubscriptionService } from '../subscriptions/subscription.service';
+import type { RiderTransaction, RiderWrites } from '../../db/rider-transaction';
 import type { BoardingRepository } from './boarding.repository';
 import type { TripRepository } from './trip.repository';
+
+type BoardingWrites = Pick<RiderWrites, 'boardings' | 'subscriptions'>;
 
 export interface BoardResult {
   boarding: Boarding;
@@ -31,13 +33,11 @@ export class BoardingService {
   constructor(
     private readonly trips: TripRepository,
     private readonly boardings: BoardingRepository,
-    private readonly subscriptions: SubscriptionService,
+    private readonly riderTransaction: RiderTransaction<BoardingWrites>,
   ) {}
 
   /**
-   * Board a trip. A rider may hold only one active ride at a time and may
-   * board a given trip only once. Spends the route fare in tokens, then
-   * records an active boarding.
+   * Spend the fare and record one active ride for this rider.
    */
   async board(userId: string, tripId: string): Promise<BoardResult> {
     const trip = await this.trips.findById(tripId);
@@ -47,18 +47,20 @@ export class BoardingService {
     if (trip.status !== 'scheduled' && trip.status !== 'active') {
       throw AppError.badRequest('This trip is no longer boardable', 'TRIP_NOT_BOARDABLE');
     }
-    if (await this.boardings.findActiveByUser(userId)) {
-      throw AppError.conflict('Finish your current ride before boarding another', 'ON_RIDE');
-    }
+    return this.riderTransaction(userId, async ({ boardings, subscriptions }) => {
+      if (await boardings.findActiveByUser(userId)) {
+        throw AppError.conflict('Finish your current ride before boarding another', 'ON_RIDE');
+      }
 
-    // Spend the fare first — this enforces the subscription/balance guards.
-    const subscription = await this.subscriptions.redeem(userId, trip.fareTokens);
-    const boarding = await this.boardings.create({
-      userId,
-      tripId,
-      tokensSpent: trip.fareTokens,
+      // Spend the fare first — this enforces the subscription/balance guards.
+      const subscription = await subscriptions.redeem(userId, trip.fareTokens);
+      const boarding = await boardings.create({
+        userId,
+        tripId,
+        tokensSpent: trip.fareTokens,
+      });
+      return { boarding, subscription, trip };
     });
-    return { boarding, subscription, trip };
   }
 
   /** The rider's current active ride (with trip details), or null. */

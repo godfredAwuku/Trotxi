@@ -23,10 +23,10 @@ const toBoarding = (r: BoardingRow): Boarding => ({
 });
 
 export class PgBoardingRepository implements BoardingRepository {
-  constructor(private readonly pool: Pool) {}
+  constructor(private readonly db: Pick<Pool, 'query'>) {}
 
   async create(input: NewBoarding): Promise<Boarding> {
-    const { rows } = await this.pool.query<BoardingRow>(
+    const { rows } = await this.db.query<BoardingRow>(
       `INSERT INTO boardings (user_id, trip_id, tokens_spent, status)
        VALUES ($1, $2, $3, 'active')
        RETURNING ${COLS}`,
@@ -36,7 +36,7 @@ export class PgBoardingRepository implements BoardingRepository {
   }
 
   async listByUser(userId: string): Promise<Boarding[]> {
-    const { rows } = await this.pool.query<BoardingRow>(
+    const { rows } = await this.db.query<BoardingRow>(
       `SELECT ${COLS} FROM boardings WHERE user_id = $1 ORDER BY created_at DESC`,
       [userId],
     );
@@ -44,7 +44,7 @@ export class PgBoardingRepository implements BoardingRepository {
   }
 
   async exists(userId: string, tripId: string): Promise<boolean> {
-    const { rows } = await this.pool.query(
+    const { rows } = await this.db.query(
       `SELECT 1 FROM boardings WHERE user_id = $1 AND trip_id = $2 LIMIT 1`,
       [userId, tripId],
     );
@@ -52,7 +52,7 @@ export class PgBoardingRepository implements BoardingRepository {
   }
 
   async findActiveByUser(userId: string): Promise<Boarding | null> {
-    const { rows } = await this.pool.query<BoardingRow>(
+    const { rows } = await this.db.query<BoardingRow>(
       `SELECT ${COLS} FROM boardings WHERE user_id = $1 AND status = 'active' LIMIT 1`,
       [userId],
     );
@@ -60,7 +60,7 @@ export class PgBoardingRepository implements BoardingRepository {
   }
 
   async completeActive(userId: string): Promise<Boarding | null> {
-    const { rows } = await this.pool.query<BoardingRow>(
+    const { rows } = await this.db.query<BoardingRow>(
       `UPDATE boardings SET status = 'completed'
        WHERE user_id = $1 AND status = 'active'
        RETURNING ${COLS}`,

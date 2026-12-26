@@ -1,5 +1,6 @@
 import type { FastifyInstance, preHandlerHookHandler } from 'fastify';
 import { z } from 'zod';
+import type { RiderTransaction } from '../../db/rider-transaction';
 import { parse } from '../../lib/validate';
 import type { SubscriptionService } from './subscription.service';
 
@@ -13,13 +14,14 @@ const redeemSchema = z.object({
 
 export async function subscriptionRoutes(
   app: FastifyInstance,
-  opts: { service: SubscriptionService; authGuard: preHandlerHookHandler },
+  opts: { service: SubscriptionService; riderTransaction: RiderTransaction; authGuard: preHandlerHookHandler },
 ): Promise<void> {
-  const { service, authGuard } = opts;
+  const { service, riderTransaction, authGuard } = opts;
 
   app.post('/subscriptions', { preHandler: authGuard }, async (request, reply) => {
     const { plan } = parse(subscribeSchema, request.body ?? {});
-    const sub = await service.subscribe(request.auth!.sub, plan);
+    const userId = request.auth!.sub;
+    const sub = await riderTransaction(userId, ({ subscriptions }) => subscriptions.subscribe(userId, plan));
     return reply.code(201).send(sub);
   });
 
@@ -29,6 +31,7 @@ export async function subscriptionRoutes(
 
   app.post('/subscriptions/redeem', { preHandler: authGuard }, async (request) => {
     const { tokens } = parse(redeemSchema, request.body ?? {});
-    return service.redeem(request.auth!.sub, tokens);
+    const userId = request.auth!.sub;
+    return riderTransaction(userId, ({ subscriptions }) => subscriptions.redeem(userId, tokens));
   });
 }

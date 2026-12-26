@@ -2,6 +2,7 @@ import fastifyCors from '@fastify/cors';
 import fastifySwagger from '@fastify/swagger';
 import fastifySwaggerUi from '@fastify/swagger-ui';
 import Fastify, { type FastifyInstance } from 'fastify';
+import type { RiderTransaction } from './db/rider-transaction';
 import { authGuard as makeAuthGuard, requireRole } from './lib/auth.guard';
 import { AppError } from './lib/errors';
 import type { JwtConfig } from './lib/jwt';
@@ -27,6 +28,7 @@ import type { UserRepository } from './modules/users/user.repository';
 import { userRoutes } from './modules/users/users.routes';
 
 export interface AppDeps {
+  riderTransaction?: RiderTransaction;
   users: UserRepository;
   subscriptions: SubscriptionRepository;
   routes: RouteRepository;
@@ -89,8 +91,12 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   const guard = makeAuthGuard(deps.jwt);
   const authService = new AuthService(deps.users, deps.jwt);
   const subscriptionService = new SubscriptionService(deps.subscriptions);
-  const boardingService = new BoardingService(deps.trips, deps.boardings, subscriptionService);
-  const paymentService = new PaymentService(deps.payments, deps.paymentProvider, subscriptionService);
+  const memoryWrites = { payments: deps.payments, boardings: deps.boardings, subscriptions: subscriptionService };
+  const riderTransaction: RiderTransaction = deps.riderTransaction ?? ((_userId, work) => work(memoryWrites));
+  const boardingService = new BoardingService(deps.trips, deps.boardings, riderTransaction);
+  const paymentService = new PaymentService(
+    deps.payments, deps.paymentProvider, subscriptionService, riderTransaction,
+  );
   const liveService = new LivePositionService(deps.trips, deps.routes);
 
   app.get('/', async () => ({
@@ -103,7 +109,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   await app.register(healthRoutes, { isReady: deps.isReady ?? (async () => true) });
   await app.register(authRoutes, { service: authService });
   await app.register(userRoutes, { users: deps.users, authGuard: guard });
-  await app.register(subscriptionRoutes, { service: subscriptionService, authGuard: guard });
+  await app.register(subscriptionRoutes, { service: subscriptionService, riderTransaction, authGuard: guard });
   await app.register(routeRoutes, { repo: deps.routes });
   await app.register(tripRoutes, {
     trips: deps.trips,

@@ -30,10 +30,10 @@ function toSub(row: SubRow): Subscription {
 }
 
 export class PgSubscriptionRepository implements SubscriptionRepository {
-  constructor(private readonly pool: Pool) {}
+  constructor(private readonly db: Pick<Pool, 'query'>) {}
 
   async create(input: NewSubscription): Promise<Subscription> {
-    const { rows } = await this.pool.query<SubRow>(
+    const { rows } = await this.db.query<SubRow>(
       `INSERT INTO subscriptions (user_id, plan, token_balance, expires_at)
        VALUES ($1, $2, $3, $4)
        RETURNING id, user_id, plan, status, token_balance, started_at, expires_at`,
@@ -43,7 +43,7 @@ export class PgSubscriptionRepository implements SubscriptionRepository {
   }
 
   async findActiveByUser(userId: string): Promise<Subscription | null> {
-    const { rows } = await this.pool.query<SubRow>(
+    const { rows } = await this.db.query<SubRow>(
       `SELECT id, user_id, plan, status, token_balance, started_at, expires_at
        FROM subscriptions WHERE user_id = $1 AND status = 'active'
        ORDER BY started_at DESC LIMIT 1`,
@@ -53,7 +53,7 @@ export class PgSubscriptionRepository implements SubscriptionRepository {
   }
 
   async updateTokenBalance(id: string, balance: number): Promise<Subscription> {
-    const { rows } = await this.pool.query<SubRow>(
+    const { rows } = await this.db.query<SubRow>(
       `UPDATE subscriptions SET token_balance = $2 WHERE id = $1
        RETURNING id, user_id, plan, status, token_balance, started_at, expires_at`,
       [id, balance],
