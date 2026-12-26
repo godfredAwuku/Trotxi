@@ -37,10 +37,10 @@ const toPayment = (r: PaymentRow): Payment => ({
 });
 
 export class PgPaymentRepository implements PaymentRepository {
-  constructor(private readonly pool: Pool) {}
+  constructor(private readonly db: Pick<Pool, 'query'>) {}
 
   async create(input: NewPayment): Promise<Payment> {
-    const { rows } = await this.pool.query<PaymentRow>(
+    const { rows } = await this.db.query<PaymentRow>(
       `INSERT INTO payments (user_id, reference, plan, amount, phone, network, provider)
        VALUES ($1, $2, $3, $4, $5, $6, $7)
        RETURNING ${COLS}`,
@@ -50,7 +50,7 @@ export class PgPaymentRepository implements PaymentRepository {
   }
 
   async findByReference(reference: string): Promise<Payment | null> {
-    const { rows } = await this.pool.query<PaymentRow>(
+    const { rows } = await this.db.query<PaymentRow>(
       `SELECT ${COLS} FROM payments WHERE reference = $1`,
       [reference],
     );
@@ -58,7 +58,7 @@ export class PgPaymentRepository implements PaymentRepository {
   }
 
   async updateStatus(reference: string, status: PaymentStatus, paidAt: Date | null): Promise<Payment> {
-    const { rows } = await this.pool.query<PaymentRow>(
+    const { rows } = await this.db.query<PaymentRow>(
       `UPDATE payments SET status = $2, paid_at = $3 WHERE reference = $1 RETURNING ${COLS}`,
       [reference, status, paidAt],
     );
@@ -67,7 +67,7 @@ export class PgPaymentRepository implements PaymentRepository {
   }
 
   async listByUser(userId: string): Promise<Payment[]> {
-    const { rows } = await this.pool.query<PaymentRow>(
+    const { rows } = await this.db.query<PaymentRow>(
       `SELECT ${COLS} FROM payments WHERE user_id = $1 ORDER BY created_at DESC`,
       [userId],
     );

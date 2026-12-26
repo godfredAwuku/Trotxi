@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import type { RiderTransaction } from '../../db/rider-transaction';
 import { AppError } from '../../lib/errors';
 import type { Subscription, SubscriptionPlan } from '../subscriptions/subscription.repository';
 import type { SubscriptionService } from '../subscriptions/subscription.service';
@@ -26,6 +27,7 @@ export class PaymentService {
     private readonly payments: PaymentRepository,
     private readonly provider: PaymentProvider,
     private readonly subscriptions: SubscriptionService,
+    private readonly riderTransaction: RiderTransaction,
   ) {}
 
   /**
@@ -56,13 +58,12 @@ export class PaymentService {
       network: input.network,
     });
 
-    if (result.status === 'failed') {
-      await this.payments.updateStatus(payment.reference, 'failed', null);
-      throw AppError.badRequest('Payment was declined', 'PAYMENT_FAILED');
-    }
-
-    if (result.status === 'success') {
-      return this.settle(payment.reference);
+    if (result.status !== 'pending') {
+      const settled = await this.applyResult(payment, result.status);
+      if (settled.payment.status === 'failed') {
+        throw AppError.badRequest('Payment was declined', 'PAYMENT_FAILED');
+      }
+      return settled;
     }
 
     // pending — rider approves on their phone; confirmed later via webhook
@@ -75,23 +76,30 @@ export class PaymentService {
     if (!payment) {
       throw AppError.notFound('Unknown payment reference', 'PAYMENT_NOT_FOUND');
     }
-    if (payment.status === 'paid') return payment; // idempotent
-    if (status === 'failed') {
-      return this.payments.updateStatus(reference, 'failed', null);
-    }
-    const { payment: settled } = await this.settle(reference);
-    return settled;
+    return (await this.applyResult(payment, status)).payment;
   }
 
   async history(userId: string): Promise<Payment[]> {
     return this.payments.listByUser(userId);
   }
 
-  // Mark paid and grant the subscription.
-  private async settle(reference: string): Promise<CheckoutResult> {
-    const payment = await this.payments.updateStatus(reference, 'paid', new Date());
-    const existing = await this.subscriptions.findActive(payment.userId);
-    const subscription = existing ?? (await this.subscriptions.subscribe(payment.userId, payment.plan));
-    return { payment, subscription };
+  private applyResult(original: Payment, status: 'success' | 'failed'): Promise<CheckoutResult> {
+    return this.riderTransaction(original.userId, async ({ payments, subscriptions }) => {
+      // Re-read after acquiring the rider lock. An earlier callback may have settled it.
+      const payment = await payments.findByReference(original.reference);
+      if (!payment) throw AppError.notFound('Unknown payment reference', 'PAYMENT_NOT_FOUND');
+      if (payment.status === 'paid') {
+        return { payment, subscription: await subscriptions.findActive(payment.userId) };
+      }
+      if (status === 'failed') {
+        const failed = await payments.updateStatus(payment.reference, 'failed', null);
+        return { payment: failed, subscription: null };
+      }
+
+      const paid = await payments.updateStatus(payment.reference, 'paid', new Date());
+      const active = await subscriptions.findActive(payment.userId);
+      const subscription = active ?? (await subscriptions.subscribe(payment.userId, payment.plan));
+      return { payment: paid, subscription };
+    });
   }
 }

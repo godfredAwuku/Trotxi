@@ -15,7 +15,9 @@ describe('BoardingService', () => {
     const subRepo = new InMemorySubscriptionRepository();
     subs = new SubscriptionService(subRepo);
     const trips = new InMemoryTripRepository();
-    service = new BoardingService(trips, new InMemoryBoardingRepository(), subs);
+    const boardings = new InMemoryBoardingRepository();
+    service = new BoardingService(trips, boardings, (_userId, work) =>
+      work({ boardings, subscriptions: subs }));
     tripId = (await trips.listUpcoming())[0]!.id;
   });
 

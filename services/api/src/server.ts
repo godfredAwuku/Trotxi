@@ -1,4 +1,5 @@
 import { Pool } from 'pg';
+import { pgRiderTransaction } from './db/rider-transaction.pg';
 import { buildApp } from './app';
 import { loadDotenv } from './config/dotenv';
 import { loadEnv } from './config/env';
@@ -62,6 +63,7 @@ async function main(): Promise<void> {
 
   const app = await buildApp({
     ...repos,
+    riderTransaction: pool && pgRiderTransaction(pool),
     paymentProvider: new MockMomoProvider(),
     jwt: { secret: env.JWT_SECRET, expiresIn: env.JWT_EXPIRES_IN },
     isReady,
